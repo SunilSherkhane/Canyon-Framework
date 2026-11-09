@@ -5,6 +5,8 @@ use Canyon\Controllers\Admin\AdminController;
 
 Router::group(['prefix' => 'admin', 'middleware' => ['auth']], function () {
 
+    // Dashboard
+    Router::get('/dashboard', [AdminController::class, 'dashboard'], 'admin.dashboard');
     // Content management
     Router::get('/content', [AdminController::class, 'contentList'], 'admin.content.list');
     Router::get('/content/create', [AdminController::class, 'contentCreate'], 'admin.content.create');

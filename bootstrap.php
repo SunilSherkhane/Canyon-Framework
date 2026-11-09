@@ -302,7 +302,7 @@ if (!headers_sent()) {
  header('X-XSS-Protection: 1; mode=block');
  header('Referrer-Policy: strict-origin-when-cross-origin');
 
- $csp = "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data:; font-src 'self' https://cdn.jsdelivr.net; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+ $csp = "default-src 'self'; script-src 'self' https://code.jquery.com https://stackpath.bootstrapcdn.com https://use.fontawesome.com https://cdn.jsdelivr.net https://unpkg.com https://cdn.datatables.net; style-src 'self' 'unsafe-inline' https://stackpath.bootstrapcdn.com https://use.fontawesome.com https://cdn.jsdelivr.net https://unpkg.com https://cdn.datatables.net; img-src 'self' data:; font-src 'self' https://use.fontawesome.com https://cdn.jsdelivr.net; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
  header("Content-Security-Policy: $csp");
 
  header('Permissions-Policy: accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()');

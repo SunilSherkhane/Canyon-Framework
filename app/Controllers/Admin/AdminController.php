@@ -32,6 +32,32 @@ class AdminController extends Controller
         }
     }
     /**
+     * Dashboard page.
+     */
+    public function dashboard(Request $request): string
+    {
+        $contentCount = \Canyon\Core\Database::query('SELECT COUNT(*) as cnt FROM content')[0]['cnt'] ?? 0;
+        $fieldsCount = \Canyon\Core\Database::query('SELECT COUNT(*) as cnt FROM fields')[0]['cnt'] ?? 0;
+        $vocabCount = \Canyon\Core\Database::query('SELECT COUNT(*) as cnt FROM vocabularies')[0]['cnt'] ?? 0;
+        $blocksCount = \Canyon\Core\Database::query('SELECT COUNT(*) as cnt FROM blocks')[0]['cnt'] ?? 0;
+
+        $recentContent = \Canyon\Core\Database::query('SELECT id, title, status, updated_at FROM content ORDER BY updated_at DESC LIMIT 10');
+
+        $statusCounts = \Canyon\Core\Database::query('SELECT status, COUNT(*) as cnt FROM content GROUP BY status');
+
+        return view('admin.dashboard', [
+            'stats' => [
+                'content' => $contentCount,
+                'fields' => $fieldsCount,
+                'vocabularies' => $vocabCount,
+                'blocks' => $blocksCount,
+            ],
+            'recentContent' => $recentContent,
+            'statusCounts' => $statusCounts,
+        ]);
+    }
+
+    /**
      * Content list page.
      */
     public function contentList(Request $request): string
