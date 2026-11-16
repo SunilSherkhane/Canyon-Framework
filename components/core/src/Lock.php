@@ -2,13 +2,13 @@
 
 namespace Canyon\Core;
 
-/**
- * Canyon Framework - Lock
+/** Canyon Framework - Lock
  *
  * Distributed locking with file, database, and memory stores.
  */
 class Lock
 {
+
   /** @var string Lock name */
   protected string $name;
 
@@ -30,8 +30,9 @@ class Lock
   /** @var array Memory locks */
   protected static array $memoryLocks = [];
 
-  /** @var string Lock directory */
-  protected static string $lockDir;
+  /** @var string Lock directory (default so the typed static is always
+   *        initialised before use; see the initFileStore() guard). */
+  protected static string $lockDir = '';
 
   /** @var Database|null Database instance */
   protected ?Database $db = null;
@@ -51,15 +52,8 @@ class Lock
       self::initFileStore();
     } elseif ($store === 'database') {
       $this->db = new Database();
+      self::ensureSchema();
     }
-  }
-
-  /**
-   * Create a new lock.
-   */
-  public static function create(string $name, int $ttl = 30, int $waitTimeout = 10, string $store = 'file'): self
-  {
-    return new self($name, $ttl, $waitTimeout, $store);
   }
 
   // -----------------------------------------------------------------------
@@ -164,9 +158,16 @@ class Lock
   // File Store
   // -----------------------------------------------------------------------
 
+  /**
+   * Create the lock directory if needed.
+   *
+   * The typed static property now has a default value, so this guard can
+   * rely on an explicit '' check instead of an init check on an
+   * uninitialised property.
+   */
   protected static function initFileStore(): void
   {
-    if (self::$lockDir === null) {
+    if (self::$lockDir === '') {
       self::$lockDir = CANYON_STORAGE_PATH . '/locks';
       if (!is_dir(self::$lockDir)) {
         mkdir(self::$lockDir, 0750, true);
@@ -174,44 +175,55 @@ class Lock
     }
   }
 
+  /**
+   * Try to acquire the file lock.
+   *
+   * The claim itself is now atomic: the lock file is created with
+   * fopen('x') (O_CREAT|O_EXCL), so two processes can never both create
+   * the lock and no check->unlink->rename cycle can ever delete a lock
+   * owned by another process.  If a file already exists we refuse to
+   * overwrite it; if it is our own stale lock (token matches) we reclaim
+   * it instead of waiting.
+   */
   protected function tryAcquireFile(): bool
   {
     $file = $this->getLockFile();
     $expiresAt = time() + $this->ttl;
 
-    // Check if lock exists and is valid
-    if (file_exists($file)) {
-      $data = unserialize(file_get_contents($file), ['allowed_classes' => false]);
-      if (!is_array($data) || !isset($data['expires_at'])) {
-        unlink($file);
-      } elseif ($data['expires_at'] > time()) {
+    $handle = @fopen($file, 'xb');
+    if ($handle === false) {
+      // Lock file exists — refuse to overwrite a live lock.  Reclaim our
+      // own stale lock (token matches) rather than waiting on it.
+      $data = @unserialize(@file_get_contents($file), ['allowed_classes' => false]);
+      if (is_array($data) && isset($data['token']) && $data['token'] === $this->token) {
+        $handle = @fopen($file, 'wb');
+        if ($handle === false) {
+          return false;
+        }
+      } else {
         return false;
       }
-      // Lock expired, remove it
-      unlink($file);
     }
 
-    // Try to create lock file
     $data = [
       'token' => $this->token,
       'expires_at' => $expiresAt,
       'created_at' => time(),
     ];
 
-    // Use atomic file creation
-    $tempFile = $file . '.tmp.' . $this->token;
-    if (@file_put_contents($tempFile, serialize($data)) === false) {
-      return false;
-    }
+    $serialized = serialize($data);
+    $written = @fwrite($handle, $serialized);
+    $closed = @fclose($handle);
 
-    if (!rename($tempFile, $file)) {
-      unlink($tempFile);
-      return false;
-    }
-
-    return true;
+    return $written !== false && strlen($serialized) === $written && $closed;
   }
 
+  /**
+   * Release the file lock.
+   *
+   * The token is verified before unlinking so a process can never drop
+   * another owner's lock.
+   */
   protected function releaseFile(): bool
   {
     $file = $this->getLockFile();
@@ -219,12 +231,12 @@ class Lock
       return true;
     }
 
-    $data = unserialize(file_get_contents($file), ['allowed_classes' => false]);
-    if (!is_array($data) || ($data['token'] ?? '') !== $this->token) {
+    $data = @unserialize((string) @file_get_contents($file), ['allowed_classes' => false]);
+    if (!is_array($data) || !isset($data['token']) || $data['token'] !== $this->token) {
       return false; // Not our lock
     }
 
-    return unlink($file);
+    return @unlink($file);
   }
 
   protected function isHeldFile(): bool
@@ -234,7 +246,7 @@ class Lock
       return false;
     }
 
-    $data = unserialize(file_get_contents($file), ['allowed_classes' => false]);
+    $data = @unserialize((string) @file_get_contents($file), ['allowed_classes' => false]);
     return is_array($data) && isset($data['expires_at']) && $data['expires_at'] > time();
   }
 
@@ -290,7 +302,7 @@ class Lock
     $expiresAt = time() + $this->ttl;
 
     // Check existing lock
-    $existing = $this->db->select($table, ['*'], ['name' => $this->name]);
+    $existing = $this->db->select($table, ['name', 'token', 'expires_at', 'created_at'], ['name' => $this->name]);
     if (!empty($existing)) {
       if ($existing[0]['expires_at'] > time()) {
         return false;
@@ -311,9 +323,11 @@ class Lock
 
   protected function releaseDatabase(): bool
   {
-    if (!$this->db) return false;
+    if (!$this->db) {
+      return false;
+    }
 
-    $existing = $this->db->select('locks', ['*'], ['name' => $this->name]);
+    $existing = $this->db->select('locks', ['name', 'token', 'expires_at', 'created_at'], ['name' => $this->name]);
     if (empty($existing) || $existing[0]['token'] !== $this->token) {
       return false;
     }
@@ -323,10 +337,69 @@ class Lock
 
   protected function isHeldDatabase(): bool
   {
-    if (!$this->db) return false;
+    if (!$this->db) {
+      return false;
+    }
 
-    $existing = $this->db->select('locks', ['*'], ['name' => $this->name]);
+    $existing = $this->db->select('locks', ['name', 'token', 'expires_at', 'created_at'], ['name' => $this->name]);
     return !empty($existing) && $existing[0]['expires_at'] > time();
+  }
+
+  /**
+   * Create the schema required by the database lock store.
+   *
+   * The original code never ran this, so the 'locks' table was never
+   * created and the database store always failed.  Driver-specific DDL
+   * is generated here (MySQL / SQLite / PostgreSQL).
+   */
+  protected static function ensureSchema(): void
+  {
+    $db = new Database();
+    $driver = strtolower($db->getConnection()->getAttribute(\PDO::ATTR_DRIVER_NAME));
+    $table = 'locks';
+
+    switch ($driver) {
+      case 'sqlite':
+        $db->statement(
+          "CREATE TABLE IF NOT EXISTS locks (
+            name TEXT PRIMARY KEY,
+            token TEXT NOT NULL,
+            expires_at INTEGER NOT NULL,
+            created_at INTEGER NOT NULL
+          )"
+        );
+        break;
+
+      case 'pgsql':
+        // PostgreSQL has no CREATE TABLE IF NOT EXISTS — create only if absent.
+        $exists = (bool) $db->statement(
+          "SELECT 1 FROM information_schema.tables
+           WHERE table_schema = 'public' AND table_name = 'locks'"
+        )->fetchColumn();
+        if (!$exists) {
+          $db->statement(
+            "CREATE TABLE locks (
+              name VARCHAR(255) PRIMARY KEY,
+              token TEXT NOT NULL,
+              expires_at BIGINT NOT NULL,
+              created_at BIGINT NOT NULL
+            )"
+          );
+        }
+        break;
+
+      default:
+        // MySQL / MariaDB
+        $db->statement(
+          "CREATE TABLE IF NOT EXISTS `locks` (
+            `name` VARCHAR(255) NOT NULL,
+            `token` VARCHAR(64) NOT NULL,
+            `expires_at` INT UNSIGNED NOT NULL,
+            `created_at` INT UNSIGNED NOT NULL,
+            PRIMARY KEY (`name`)
+          ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+    }
   }
 
   // -----------------------------------------------------------------------
@@ -379,9 +452,11 @@ class Lock
   protected function extendFile(int $ttl): bool
   {
     $file = $this->getLockFile();
-    if (!file_exists($file)) return false;
+    if (!file_exists($file)) {
+      return false;
+    }
 
-    $data = unserialize(file_get_contents($file), ['allowed_classes' => false]);
+    $data = @unserialize((string) @file_get_contents($file), ['allowed_classes' => false]);
     if (!is_array($data) || ($data['token'] ?? '') !== $this->token) {
       return false;
     }
@@ -392,14 +467,20 @@ class Lock
 
   protected function extendDatabase(int $ttl): bool
   {
-    if (!$this->db) return false;
+    if (!$this->db) {
+      return false;
+    }
     return $this->db->update('locks', ['expires_at' => time() + $ttl], ['name' => $this->name, 'token' => $this->token]) > 0;
   }
 
   protected function extendMemory(int $ttl): bool
   {
-    if (!isset(self::$memoryLocks[$this->name])) return false;
-    if (self::$memoryLocks[$this->name]['token'] !== $this->token) return false;
+    if (!isset(self::$memoryLocks[$this->name])) {
+      return false;
+    }
+    if (self::$memoryLocks[$this->name]['token'] !== $this->token) {
+      return false;
+    }
 
     self::$memoryLocks[$this->name]['expires_at'] = time() + $ttl;
     return true;
@@ -441,4 +522,5 @@ class Lock
     $db = new Database();
     $db->delete('locks', []);
   }
+
 }

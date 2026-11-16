@@ -52,27 +52,36 @@ class Security
    * (//evil.com), absolute URLs, and URLs carrying a scheme are rejected.
    */
   public static function sanitizeRedirectUrl(string $url): ?string
-  {
+{
     if ($url === '') {
       return null;
     }
 
+    // Decode percent-encoding (repeatedly) so an encoded scheme-relative URL
+    // (%2F%2Fevil.com) is seen by the checks below.
+    $decoded = self::decodePercentEncoding($url);
+
     // Reject control characters, whitespace, and null bytes
-    if (preg_match('/[\x00-\x1F\x7F]/', $url) === 1) {
+    if (preg_match('/[\\x00-\\x1F\\x7F]/', $decoded) === 1) {
       return null;
     }
 
-    // Reject protocol-relative URLs such as //evil.com
-    if (str_starts_with($url, '//')) {
+    // Reject backslash-prefixed URLs (browsers normalize \ to / in Location).
+    if (str_contains($decoded, '\\')) {
+      return null;
+    }
+
+    // Reject protocol-relative URLs such as //evil.com after decoding
+    if (str_starts_with($decoded, '//')) {
       return null;
     }
 
     // Allow same-site relative URLs starting with a single slash
-    if (str_starts_with($url, '/')) {
-      return $url;
+    if (str_starts_with($decoded, '/')) {
+      return $decoded;
     }
 
-    $parsed = parse_url($url);
+    $parsed = parse_url($decoded);
 
     // Reject anything unparseable or that carries a scheme/host
     if ($parsed === false || isset($parsed['scheme']) || isset($parsed['host'])) {
@@ -87,14 +96,15 @@ class Security
     return null;
   }
 
-  // -----------------------------------------------------------------------
-  // CSRF protection
-  // -----------------------------------------------------------------------
-
-  /**
-   * Generate a CSRF token, rotating it when expired.
-   */
-  public static function generateCsrfToken(): string
+  /** Decode percent-encoding repeatedly to neutralize double-encoding tricks. */
+  protected static function decodePercentEncoding(string $url): string
+  {
+    $decoded = $url;
+    while (preg_match('/%[0-9A-Fa-f]{2}/', $decoded) === 1) {
+      $decoded = rawurldecode($decoded);
+    }
+    return $decoded;
+  }public static function generateCsrfToken(): string
   {
     self::startSession();
 
@@ -418,23 +428,20 @@ class Security
    */
   public static function throttleIp(string $key, int $maxAttempts = 30, int $decaySeconds = 60): bool
   {
-    self::startSession();
-
     $ip = $_SERVER['REMOTE_ADDR'] ?? 'unknown';
     $bucketKey = 'throttle_ip_' . md5($key . '_' . $ip);
     $now = time();
 
-    if (!isset($_SESSION[$bucketKey])) {
-      $_SESSION[$bucketKey] = ['count' => 0, 'reset' => $now + $decaySeconds];
+    $bucket = Cache::get($bucketKey);
+    if (!is_array($bucket) || ($bucket['reset'] ?? 0) < $now) {
+      $bucket = ['count' => 0, 'reset' => $now + $decaySeconds];
     }
 
-    if ($now > $_SESSION[$bucketKey]['reset']) {
-      $_SESSION[$bucketKey] = ['count' => 0, 'reset' => $now + $decaySeconds];
-    }
+    $bucket['count']++;
 
-    $_SESSION[$bucketKey]['count']++;
+    Cache::put($bucketKey, $bucket, $decaySeconds);
 
-    return $_SESSION[$bucketKey]['count'] <= $maxAttempts;
+    return $bucket['count'] <= $maxAttempts;
   }
 
   /**

@@ -78,6 +78,15 @@ define('CANYON_TIMEZONE', 'UTC');
 define('CANYON_LOCALE', 'en');
 
 // ============================================================================
+// SECURITY NOTICE (DevOps)
+// ============================================================================
+// APP_KEY and database credentials are committed to version control in this
+// checkout. This is a deployment warning — do NOT change credentials in code.
+// In production, promote these via environment variables or a separate,
+// git-ignored config file (e.g., .env) and reference them there. Never commit
+// secrets to source control.
+
+// ============================================================================
 // SECURITY SETTINGS
 // ============================================================================
 

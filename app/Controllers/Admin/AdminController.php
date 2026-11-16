@@ -125,12 +125,24 @@ class AdminController extends Controller
             'type'  => 'required|string|max_length:64',
         ]);
         if (!$result['valid']) {
-            $this->error('Validation failed: ' . implode('; ', $result['errors']), 422);
+            $this->flash('error', 'Validation failed: ' . implode('; ', $result['errors']));
+            $this->redirectBack('/admin/content');
         }
         $data = $result['data'];
         $data['status'] = (int) ($request->input('status', 1));
 
         $slug = ContentModule::slugify($data['title']);
+        $data['slug'] = $slug;
+
+        // Avoid the UNIQUE constraint on content.slug: a duplicate title would
+        // raise a PDOException, which the router turns into a 500. Reuse an
+        // existing slug with a numeric suffix instead of letting the exception
+        // escape to the router catch block.
+        $base = $slug;
+        $n = 2;
+        while ($existing = ContentModule::loadBySlug($slug, $data['type'])) {
+            $slug = $base . '-' . $n++;
+        }
         $data['slug'] = $slug;
 
         $id = ContentModule::create($data['type'], $data, auth()->id);
@@ -149,8 +161,14 @@ class AdminController extends Controller
     /**
      * Edit content page.
      */
-    public function contentEdit(Request $request, int $id): string
+    public function contentEdit(Request $request, string $id): string
     {
+        // /admin/content/{id} now only matches digits; cast anyway for safety.
+        $id = (string) (int) $id;
+        if ($id === '0') {
+            abort(404, 'Content not found');
+        }
+
         $content = ContentModule::load($id);
         if (!$content) {
             abort(404, 'Content not found');
@@ -167,14 +185,21 @@ class AdminController extends Controller
     /**
      * Update content.
      */
-    public function contentUpdate(Request $request, int $id): never
+    public function contentUpdate(Request $request, string $id): never
     {
+        // /admin/content/{id} now only matches digits; cast anyway for safety.
+        $id = (string) (int) $id;
+        if ($id === '0') {
+            abort(404, 'Content not found');
+        }
+
         $result = $request->validate([
             'title' => 'required|string|max_length:255',
             'body'  => 'required|string',
         ]);
         if (!$result['valid']) {
-            $this->error('Validation failed: ' . implode('; ', $result['errors']), 422);
+            $this->flash('error', 'Validation failed: ' . implode('; ', $result['errors']));
+            $this->redirectBack('/admin/content');
         }
         $data = $result['data'];
         $data['status'] = (int) ($request->input('status', 1));
@@ -195,8 +220,14 @@ class AdminController extends Controller
     /**
      * Delete content.
      */
-    public function contentDelete(Request $request, int $id): never
+    public function contentDelete(Request $request, string $id): never
     {
+        // /admin/content/{id} now only matches digits; cast anyway for safety.
+        $id = (string) (int) $id;
+        if ($id === '0') {
+            abort(404, 'Content not found');
+        }
+
         ContentModule::delete($id);
         SearchModule::remove('content', $id);
 
@@ -229,7 +260,16 @@ class AdminController extends Controller
             'label' => 'required|string|max_length:255',
         ]);
         if (!$result['valid']) {
-            $this->error('Validation failed: ' . implode('; ', $result['errors']), 422);
+            $this->flash('error', 'Validation failed: ' . implode('; ', $result['errors']));
+            $this->redirectBack('/admin/fields');
+        }
+
+        // Reject a duplicate field name instead of dying on the UNIQUE
+        // constraint (fields.name), which would otherwise be a 500.
+        $existing = $this->db()->select('fields', ['id'], ['name' => $result['data']['name']]);
+        if (!empty($existing)) {
+            $this->flash('error', 'A field with that name already exists.');
+            $this->redirectBack('/admin/fields');
         }
 
         FieldModule::createField($result['data']['name'], $result['data']['type'], $result['data']);
@@ -259,7 +299,15 @@ class AdminController extends Controller
             'name' => 'required|string|max_length:255',
         ]);
         if (!$result['valid']) {
-            $this->error('Validation failed: ' . implode('; ', $result['errors']), 422);
+            $this->flash('error', 'Validation failed: ' . implode('; ', $result['errors']));
+            $this->redirectBack('/admin/taxonomy');
+        }
+
+        // Reject a duplicate vid (UNIQUE on taxonomies.vid) instead of a 500.
+        $vid = $result['data']['vid'] ?? TaxonomyModule::generateVid($result['data']['name']);
+        if (TaxonomyModule::getVocabulary($vid) !== null) {
+            $this->flash('error', 'A vocabulary with that ID already exists.');
+            $this->redirectBack('/admin/taxonomy');
         }
 
         TaxonomyModule::createVocabulary($result['data']);
@@ -278,12 +326,24 @@ class AdminController extends Controller
             'name' => 'required|string|max_length:255',
         ]);
         if (!$result['valid']) {
-            $this->error('Validation failed: ' . implode('; ', $result['errors']), 422);
+            $this->flash('error', 'Validation failed: ' . implode('; ', $result['errors']));
+            $this->redirectBack('/admin/taxonomy');
+        }
+
+        // Reject an orphan vid and a duplicate term slug (taxonomy_terms.slug)
+        // instead of a PDOException -> 500, and instead of creating an orphan
+        // term that can never be selected anywhere.
+        if (!TaxonomyModule::getVocabulary($result['data']['vid'])) {
+            $this->flash('error', 'Unknown vocabulary ID.');
+            $this->redirectBack('/admin/taxonomy');
+        }
+        $slug = $result['data']['slug'] ?? ContentModule::slugify($result['data']['name']);
+        if (TaxonomyModule::getTermBySlug($result['data']['vid'], $slug) !== null) {
+            $this->flash('error', 'A term with that slug already exists in this vocabulary.');
+            $this->redirectBack('/admin/taxonomy');
         }
 
         TaxonomyModule::createTerm($result['data']['vid'], $result['data']);
-
-        $this->flash('success', 'Term created successfully.');
         $this->redirect('/admin/taxonomy');
     }
 

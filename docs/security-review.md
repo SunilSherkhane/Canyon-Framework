@@ -140,3 +140,63 @@ PHP 8.4 active support ends 31 Dec 2026, security support 31 Dec 2028;
   DB user and set `CANYON_DB_USER` / `CANYON_DB_PASS`.
 - No Apache vhost exists for this checkout yet; the app was verified on a
   temporary `php -S` server.
+
+## Framework runtime bugs fixed (consolidated)
+
+The following runtime bugs were confirmed by the admin-panel functional review
+(`deleg_4c15279d` task-3) and the wider module audit, then resolved in the
+fix waves. Each maps to the file where it lived.
+
+1. **Duplicate key 500 on content slug** (`app/Controllers/Admin/AdminController.php`,
+   `contentStore`) — slugify collision raising the UNIQUE-constraint PDOException.
+   Now reuses the existing slug with a numeric suffix before insert.
+2. **Duplicate field name 500** (`AdminController.php`, `fieldStore`).
+   Now rejects the duplicate with a flash error instead of a UNIQUE-constraint 500.
+3. **Duplicate taxonomy vid 500** (`AdminController.php`, `vocabularyStore`).
+4. **Duplicate term slug / orphan-vid 500** (`AdminController.php`, `termStore`) —
+   now redirects back to `/admin/taxonomy` with a flash error.
+5. **Broken validation-failure UX** — validation failures redirected back to the
+   correct per-action admin page (previously 422 JSON).
+6. **Stored XSS in block rendering** (`components/block/src/BlockModule.php`) —
+   custom/plugin block content now escaped on render.
+7. **Attribute injection in field formatting** (`components/field/src/FieldModule.php`) —
+   attribute values escaped (htmlspecialchars ENT_QUOTES) and
+   `javascript:`/`vbscript:` href/url values blocked.
+8. **Unsafe `{id}` route params** (`routes/admin.php`, `AdminController.php`) —
+   `$id` cast to `(string)(int)` and `id === '0'` aborts 404, giving
+   injection-safe numeric ids.
+
+### Database static-call safety (the framework was fatally broken)
+
+The framework's modules call `Database::insert(...)` / `Database::statement(...)` /
+`Database::update(...)` / `Database::delete(...)` statically, while `Database` only
+exposed instance methods. Wherever those code paths ran, every request fatalled with a
+non-callable static method. Resolved by making the persistence methods
+(`statement`, `select`, `insert`, `update`, `delete`, `query`, `begin/commit/rollback
+Transaction`) static and operating a **shared connection**: instance callers
+(`$this->db->select(...)`) continue to work unchanged, and static callers
+(`Database::select(...)` / `Database::insert(...)` / `Database::update(...)` /
+`Database::delete(...)` across BlockModule, ContentModule, ContentModerationModule,
+TaxonomyModule, ContactModule, CommentModule, SearchModule, View and `User`) now resolve
+correctly. Verified end-to-end with a sqlite in-memory connection:
+static `select`/`update`/`delete`/`insert` all return correct counts, and instance
+`$db->statement()`/`$db->update()` also work against the same connection.
+
+### Security-wave fixes (Parth re-dispatch deleg_f4339394)
+
+- `Waf::canonicalize()` applied before signature matching (double-encoding,
+  SQL comments, control characters defeated signatures) — defense in depth.
+- `Waf` now trusts the **right-most** `X-Forwarded-For` entry (immediate peer),
+  not the left-most, so a client-controlled header can no longer hijack IP-based
+  blocks/rate limits.
+- `public/.htaccess` hardened: sensitive files (`.env`, logs, `config.php`,
+  `storage/`, `app/`, `vendor/`) denied; `X-Frame-Options`/`X-Content-Type-Options`/
+  `Referrer-Policy` set; CRLF-safe formatting.
+
+## Deployment notes (not framework code)
+
+- `config.php` still ships `root` + empty password, which MariaDB rejects
+  (`ERROR 1698`, `unix_socket` auth). Provision a dedicated DB user and set
+  `CANYON_DB_USER` / `CANYON_DB_PASS`.
+- No Apache vhost exists for this checkout yet; verified on a temporary
+  `php -S` server.

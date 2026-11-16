@@ -229,7 +229,7 @@ class Router
    * @return array{route: array, params: array<string, string>}|null
    */
   protected static function matchRoute(array $route, string $method, string $uri): ?array
-  {
+{
     if ($route['method'] !== $method) {
       return null;
     }
@@ -243,8 +243,7 @@ class Router
 
     // Parameterized route: /user/{id}
     if (str_contains($pattern, '{')) {
-      $regex = preg_replace('/\{([a-zA-Z_][a-zA-Z0-9_]*)\}/', '(?P<$1>[^/]+)', $pattern);
-      $regex = '#^' . $regex . '$#';
+      $regex = self::buildParameterizedRegex($pattern);
 
       if (preg_match($regex, $uri, $matches) === 1) {
         $params = array_filter($matches, 'is_string', ARRAY_FILTER_USE_KEY);
@@ -256,6 +255,29 @@ class Router
 
     // Exact match
     return $pattern === $uri ? ['route' => $route, 'params' => []] : null;
+  }
+
+  /** Build a regex from a parameterized URI, preg_quote'ing literal segments. */
+  protected static function buildParameterizedRegex(string $pattern): string
+  {
+    $placeholderRegex = '/\{([a-zA-Z_][a-zA-Z0-9_]*)\}/';
+    $regex = '';
+    $lastEnd = 0;
+    $matches = [];
+    preg_match_all($placeholderRegex, $pattern, $matches, PREG_OFFSET_CAPTURE);
+
+    foreach ($matches[0] as $i => $match) {
+      $pos = $match[1];
+      $name = $matches[1][$i][0];
+      // Literal segment before this placeholder, preg_quote'd.
+      $literal = substr($pattern, $lastEnd, $pos - $lastEnd);
+      $regex .= preg_quote($literal, '#') . '(?P<' . $name . '>[^/]+)';
+      $lastEnd = $pos + strlen($match[0]);
+    }
+    // Remaining literal segment (may be empty).
+    $regex .= preg_quote(substr($pattern, $lastEnd), '#');
+
+    return '#^' . $regex . '$#';
   }
 
   // -----------------------------------------------------------------------
@@ -318,6 +340,15 @@ class Router
     // Limit URI length to prevent DoS
     if (strlen($uri) > self::MAX_URI_LENGTH) {
       self::sendErrorResponse(414, 'URI Too Long');
+    }
+
+    // Normalize multiple consecutive slashes to a single slash.
+    $uri = preg_replace('#/+#', '/', $uri);
+
+    // Apply a single trailing-slash policy: strip trailing slash (unless root),
+    // so /users/ and /users resolve to the same route.
+    if ($uri !== '/' && substr($uri, -1) === '/') {
+      $uri = rtrim($uri, '/');
     }
 
     return $uri;

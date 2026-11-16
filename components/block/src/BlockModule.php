@@ -183,13 +183,13 @@ class BlockModule
 
         if ($type === 'custom') {
             $content = $settings['content'] ?? '';
-            return "<div class=\"block block-custom\"><h3 class=\"block-title\">{$label}</h3><div class=\"block-content\">{$content}</div></div>";
+            return "<div class=\"block block-custom\"><h3 class=\"block-title\">{$label}</h3><div class=\"block-content\">" . e($content) . '</div></div>';
         }
 
         $plugin = self::resolvePlugin($type);
         if ($plugin && method_exists($plugin, 'build')) {
             $content = $plugin->build($settings);
-            return "<div class=\"block block-{$type}\"><h3 class=\"block-title\">{$label}</h3><div class=\"block-content\">{$content}</div></div>";
+            return "<div class=\"block block-{$type}\"><h3 class=\"block-title\">{$label}</h3><div class=\"block-content\">" . e((string) $content) . '</div></div>';
         }
 
         return "<div class=\"block block-{$type}\"><h3 class=\"block-title\">{$label}</h3><div class=\"block-content\"></div></div>";

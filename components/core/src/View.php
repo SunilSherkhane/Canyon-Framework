@@ -2,8 +2,7 @@
 
 namespace Canyon\Core;
 
-/**
- * Canyon Framework View Class
+/** Canyon Framework View Class
  *
  * Renders PHP templates with automatic output escaping (XSS prevention)
  * and path-traversal protection.
@@ -12,6 +11,7 @@ namespace Canyon\Core;
  */
 class View
 {
+
   /** @var array<string, array<int, string>> */
   protected static array $paths = [];
 
@@ -276,15 +276,65 @@ class View
   }
 
   /**
-   * Ensure the resolved view path is inside the base views directory.
+   * Ensure the resolved view path is inside one of the registered view
+   * roots (the security boundary).
+   *
+   * The previous implementation was hard-coded to a single directory
+   * (CANYON_RESOURCES_PATH . '/views'), which is wrong for shared
+   * checkouts where the framework views live elsewhere.  The check now
+   * validates against every registered view directory, each with a
+   * strict boundary test (equal-or-descendant, never a prefix match).
+   *
+   * @throws \RuntimeException when the view path escapes every registered root
    */
   protected static function assertPathIsWithinBase(string $viewPath): void
   {
-    $basePath = realpath(CANYON_RESOURCES_PATH . '/views');
     $realViewPath = realpath($viewPath);
-
-    if ($basePath === false || $realViewPath === false || strpos($realViewPath, $basePath) !== 0) {
+    if ($realViewPath === false) {
       throw new \RuntimeException('Invalid view path');
     }
+
+    $roots = self::viewRoots();
+
+    foreach ($roots as $root) {
+      if ($realViewPath === $root || str_starts_with($realViewPath . '/', $root . '/')) {
+        return;
+      }
+    }
+
+    throw new \RuntimeException('Invalid view path');
   }
+
+  /**
+   * Registered view directories, resolved to their real paths.
+   *
+   * These are the authoritative trust boundaries for view rendering:
+   * a view may only be rendered if it resolves inside one of them.
+   */
+  protected static function viewRoots(): array
+  {
+    $roots = [];
+
+    foreach (self::$paths as $namespace => $paths) {
+      foreach ($paths as $path) {
+        $real = realpath($path);
+        if ($real !== false) {
+          $roots[] = $real;
+        }
+      }
+    }
+
+    // Fallback: the default views directory, used when no namespace is
+    // registered yet (bootstrap always registers one, so this is a
+    // safety net rather than the primary rule).
+    if ($roots === []) {
+      $default = realpath(CANYON_RESOURCES_PATH . '/views');
+      if ($default !== false) {
+        $roots[] = $default;
+      }
+    }
+
+    return $roots;
+  }
+
 }

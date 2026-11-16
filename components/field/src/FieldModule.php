@@ -60,12 +60,24 @@ class FieldModule
         'entity_reference_autocomplete' => 'Autocomplete reference',
     ];
 
+/** Shared database instance for static utility calls. */
+    protected static ?\Canyon\Core\Database $db = null;
+
+    /** Lazy connection so static utility methods can use the query layer. */
+    public static function db(): \Canyon\Core\Database
+    {
+        if (self::$db === null) {
+            self::$db = new \Canyon\Core\Database();
+        }
+        return self::$db;
+    }
+
     /**
      * Create a new field definition.
      */
     public static function createField(string $name, string $type, array $settings = []): int
     {
-        return Database::insert('fields', [
+        return Database::db()->insert('fields', [
             'name' => $name,
             'type' => $type,
             'settings' => json_encode($settings),
@@ -81,7 +93,7 @@ class FieldModule
      */
     public static function attach(string $fieldName, string $contentType, int $weight = 0): bool
     {
-        return Database::insert('content_field_items', [
+        return Database::db()->insert('content_field_items', [
             'field_name' => $fieldName,
             'content_type' => $contentType,
             'weight' => $weight,
@@ -94,7 +106,7 @@ class FieldModule
      */
     public static function getFieldsForType(string $contentType): array
     {
-        $result = Database::statement(
+        $result = Database::db()->statement(
             'SELECT f.*, cfi.weight FROM fields f JOIN content_field_items cfi ON f.name = cfi.field_name WHERE cfi.content_type = ? ORDER BY cfi.weight ASC',
             [$contentType]
         );
@@ -106,7 +118,7 @@ class FieldModule
      */
     public static function getDefaultFields(): array
     {
-        return Database::statement(
+        return Database::db()->statement(
             "SELECT * FROM fields WHERE name IN ('title', 'body', 'created', 'changed', 'status', 'uid') ORDER BY name"
         );
     }
@@ -116,7 +128,7 @@ class FieldModule
      */
     public static function getValue(int $contentId, string $fieldName, int $langcode = 10): mixed
     {
-        $result = Database::statement(
+        $result = Database::db()->statement(
             'SELECT * FROM content_field_values WHERE content_id = ? AND field_name = ? AND langcode = ? LIMIT 1',
             [$contentId, $fieldName, $langcode]
         );
@@ -129,7 +141,7 @@ class FieldModule
     public static function setValue(int $contentId, string $fieldName, mixed $value, int $langcode = 10): bool
     {
         // Check if exists
-        $existing = Database::statement(
+        $existing = Database::db()->statement(
             'SELECT id FROM content_field_values WHERE content_id = ? AND field_name = ? AND langcode = ?',
             [$contentId, $fieldName, $langcode]
         );
@@ -142,10 +154,10 @@ class FieldModule
         ];
 
         if (!empty($existing)) {
-            return Database::update('content_field_values', $data, ['id' => $existing[0]['id']]) > 0;
+            return Database::db()->update('content_field_values', $data, ['id' => $existing[0]['id']]) > 0;
         }
 
-        return Database::insert('content_field_values', $data) > 0;
+        return Database::db()->insert('content_field_values', $data) > 0;
     }
 
     /**
@@ -153,7 +165,7 @@ class FieldModule
      */
     public static function deleteValues(int $contentId): bool
     {
-        return Database::delete('content_field_values', ['content_id' => $contentId]);
+        return Database::db()->delete('content_field_values', ['content_id' => $contentId]);
     }
 
     /**
@@ -162,7 +174,7 @@ class FieldModule
     public static function formatValue(int $contentId, string $fieldName, string $format = 'default'): mixed
     {
         $value = self::getValue($contentId, $fieldName);
-        $field = Database::statement('SELECT * FROM fields WHERE name = ?', [$fieldName]);
+        $field = Database::db()->statement('SELECT * FROM fields WHERE name = ?', [$fieldName]);
 
         if (empty($field) || empty($value)) {
             return null;
@@ -198,10 +210,20 @@ class FieldModule
 
         $attrString = '';
         foreach ($attributes as $key => $val) {
+            // Escape attribute values and drop javascript:/vbscript: URLs so a
+            // value such as x" onclick="..." can never break out of the tag.
+            $val = htmlspecialchars((string) $val, ENT_QUOTES, 'UTF-8');
+            if (stripos($val, 'javascript:') === 0 || stripos($val, 'vbscript:') === 0) {
+                continue;
+            }
             $attrString .= " {$key}=\"{$val}\"";
         }
+        $href = htmlspecialchars((string) $url, ENT_QUOTES, 'UTF-8');
+        if (stripos($href, 'javascript:') === 0 || stripos($href, 'vbscript:') === 0) {
+            $href = '';
+        }
 
-        return "<a href=\"{$url}\"{$attrString}>" . e($title) . '</a>';
+        return "<a href=\"{$href}\"{$attrString}>" . e($title) . '</a>';
     }
 
     /**
@@ -217,6 +239,13 @@ class FieldModule
         $fid = $data['fid'];
         $style = $data['style'] ?? 'medium';
         $url = $data['url'] ?? '';
+
+        // Escape attribute values and drop javascript:/vbscript: URLs.
+        $url = htmlspecialchars((string) $url, ENT_QUOTES, 'UTF-8');
+        $style = htmlspecialchars((string) $style, ENT_QUOTES, 'UTF-8');
+        if (stripos($url, 'javascript:') === 0 || stripos($url, 'vbscript:') === 0) {
+            $url = '';
+        }
 
         return "<img src=\"{$url}\" alt=\"\" style=\"{$style}\" />";
     }

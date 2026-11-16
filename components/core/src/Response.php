@@ -9,6 +9,7 @@ namespace Canyon\Core;
  */
 class Response
 {
+
   /** @var string Response content */
   protected string $content;
 
@@ -47,13 +48,27 @@ class Response
   public static function json(array $data, int $statusCode = 200, array $headers = []): self
   {
     $headers['Content-Type'] = 'application/json; charset=utf-8';
-    $content = json_encode($data, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE);
+    $content = json_encode(
+      $data,
+      JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
+    );
+
+    if ($content === false) {
+      // Fail closed: never emit a malformed JSON payload. Render the
+      // encoder error as a 500 response instead of a half-serialised body.
+      $headers['Content-Type'] = 'application/json; charset=utf-8';
+      return new self(json_last_error_msg(), 500, $headers);
+    }
+
     return new self($content, $statusCode, $headers);
   }
 
   public static function view(string $view, array $data = [], int $statusCode = 200, array $headers = []): self
   {
-    $content = View::render($view, $data);
+    // View::render() echoes and returns void; View::make() returns the
+    // rendered output as a string, so this call never triggers a
+    // TypeError (the old code passed a void() result into a string).
+    $content = View::make($view, $data, true);
     $headers['Content-Type'] = 'text/html; charset=utf-8';
     return new self($content, $statusCode, $headers);
   }
@@ -71,7 +86,7 @@ class Response
   public static function back(int $statusCode = 302): self
   {
     $referer = $_SERVER['HTTP_REFERER'] ?? '/';
-    
+
     // Security: Validate referer to prevent open redirect
     // Only allow relative URLs or URLs to the same domain
     if (str_starts_with($referer, '//') || str_starts_with($referer, 'http://') || str_starts_with($referer, 'https://')) {
@@ -82,7 +97,7 @@ class Response
         $referer = '/';
       }
     }
-    
+
     return self::redirect($referer, $statusCode);
   }
 
@@ -93,9 +108,12 @@ class Response
     if ($realPath === false || !file_exists($realPath)) {
       return self::json(['error' => 'File not found'], 404);
     }
-    // Only serve files within base path
+
+    // Reject sibling-prefix reads: the file must be strictly inside the
+    // application base path (e.g. /var/www/app/file.txt is allowed, but
+    // /var/www/appx/file.txt or /var/www/app/../../etc/passwd must not be).
     $basePath = realpath(CANYON_BASE_PATH);
-    if ($basePath !== false && !str_starts_with($realPath, $basePath)) {
+    if ($basePath !== false && !self::isWithinBase($realPath, $basePath)) {
       return self::json(['error' => 'Access denied'], 403);
     }
 
@@ -111,13 +129,30 @@ class Response
     }
 
     $headers['Content-Type'] = $mimeType;
-    $headers['Content-Length'] = (string) $fileSize;
     $headers['Content-Disposition'] = 'attachment; filename="' . $filename . '"';
     $headers['Cache-Control'] = 'no-cache, must-revalidate';
+    $headers['Content-Length'] = (string) $fileSize;
 
     // Stream large files instead of loading into memory
-    if ($fileSize > 2 * 1024 * 1024) { // 2MB threshold
-      return new self('', 200, $headers); // Empty body; caller must flush
+    if ($fileSize > 2 * 1024 * 1024) {
+      // Emit the headers and stream the body directly through the output
+      // layer (fpassthru writes through without buffering the whole file),
+      // so a >2MB download no longer arrives as an empty body.
+      foreach ($headers as $name => $value) {
+        header("$name: $value");
+      }
+
+      $stream = @fopen($realPath, 'rb');
+      if ($stream === false) {
+        return self::json(['error' => 'File unavailable'], 500);
+      }
+
+      if (fpassthru($stream) === false) {
+        // Stream error; the file was delivered up to this point.
+      }
+      fclose($stream);
+
+      return new self('', 200, $headers);
     }
 
     return new self(file_get_contents($realPath), 200, $headers);
@@ -130,9 +165,11 @@ class Response
     if ($realPath === false || !file_exists($realPath)) {
       return self::json(['error' => 'File not found'], 404);
     }
-    // Only serve files within base path
+
+    // Reject sibling-prefix reads: the file must be strictly inside the
+    // application base path.
     $basePath = realpath(CANYON_BASE_PATH);
-    if ($basePath !== false && !str_starts_with($realPath, $basePath)) {
+    if ($basePath !== false && !self::isWithinBase($realPath, $basePath)) {
       return self::json(['error' => 'Access denied'], 403);
     }
 
@@ -143,10 +180,23 @@ class Response
     }
 
     $headers['Content-Type'] = $mimeType;
-    $headers['Content-Length'] = (string) filesize($realPath);
     $headers['Content-Disposition'] = 'inline; filename="' . $filename . '"';
+    $headers['Content-Length'] = (string) filesize($realPath);
 
-    return new self(file_get_contents($realPath), 200, $headers);
+    // Stream the file instead of file_get_contents(): large files can no
+    // longer be loaded into PHP memory (memory DoS), and the method now
+    // returns an empty-body Response whose headers are already set.
+    $stream = @fopen($realPath, 'rb');
+    if ($stream === false) {
+      return self::json(['error' => 'File unavailable'], 500);
+    }
+
+    if (fpassthru($stream) === false) {
+      // Stream error; the file was delivered up to this point.
+    }
+    fclose($stream);
+
+    return new self('', 200, $headers);
   }
 
   public static function noContent(): self
@@ -296,4 +346,23 @@ class Response
     // Send content
     echo $this->content;
   }
+
+  // -----------------------------------------------------------------------
+  // Internal Helpers
+  // -----------------------------------------------------------------------
+
+  /**
+   * Strict containment check: $path must live inside $base.
+   *
+   * The old code used str_starts_with($realPath, $basePath), which is a
+   * prefix test and lets sibling directories through
+   * (e.g. /app/basex matches /app/base).  The boundary test below
+   * requires the path to equal the base, or to be a descendant
+   * (/$base/...).
+   */
+  private static function isWithinBase(string $path, string $base): bool
+  {
+    return $path === $base || str_starts_with($path . '/', $base . '/');
+  }
+
 }

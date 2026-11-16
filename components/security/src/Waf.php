@@ -404,6 +404,11 @@ class Waf
       return [];
     }
 
+    // Canonicalize before matching so double-encoding, comments, and control
+    // characters cannot defeat the signatures. Prepared statements remain the
+    // enforced boundary; the WAF patterns are defense-in-depth.
+    $payload = self::canonicalize($payload);
+
     $hits = [];
 
     foreach (self::$sqlPatterns as $pattern) {
@@ -427,7 +432,24 @@ class Waf
     return $hits;
   }
 
-  /**
+  /** Canonicalize a payload for signature matching. */
+  protected static function canonicalize(string $payload): string
+  {
+    // Decode percent-encoding repeatedly to neutralize double-encoding tricks.
+    while (preg_match('/%[0-9A-Fa-f]{2}/', $payload) === 1) {
+      $payload = rawurldecode($payload);
+    }
+
+    // Strip SQL line comments (-- and #) and block comments (/* */).
+    $payload = preg_replace('/(^|[^a-zA-Z0-9_])--[^\\r\\n]*(\\r?\\n)?/i', '$1', $payload);
+    $payload = preg_replace('/\/\*[\s\S]*?\*\//', '', $payload);
+    $payload = str_replace('#', '', $payload);
+
+    // Strip control characters and null bytes, keeping whitespace separators.
+    $payload = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', '', $payload);
+
+    return trim($payload);
+  }/**
    * Run a single pattern and return a short, safe snippet of what matched.
    */
   protected static function matchPattern(string $pattern, string $payload): ?string
@@ -546,10 +568,11 @@ class Waf
     if (self::isTrustedProxy($direct)) {
       $forwarded = $_SERVER['HTTP_X_FORWARDED_FOR'] ?? '';
       if (is_string($forwarded) && $forwarded !== '') {
-        // The left-most entry is the original client; walk back while
-        // the immediate peer is itself a trusted proxy.
+        // The right-most entry is the immediate peer; walk from the right
+        // while peers are trusted proxies to reach the original client.
         $chain = array_map('trim', explode(',', $forwarded));
-        foreach ($chain as $candidate) {
+        for ($i = count($chain) - 1; $i >= 0; $i--) {
+          $candidate = $chain[$i];
           if (filter_var($candidate, FILTER_VALIDATE_IP) === false) {
             continue;
           }

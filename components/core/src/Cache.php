@@ -2,18 +2,26 @@
 
 namespace Canyon\Core;
 
-/**
- * Canyon Framework - File Cache System
+/** Canyon Framework - File Cache System
  *
  * Simple file-based cache with TTL support, Laravel's cache.
  */
 class Cache
 {
+
   /** @var string Cache directory */
   protected static string $cacheDir;
 
   /** @var int Default TTL in seconds */
   protected static int $defaultTtl = 3600;
+
+  /**
+   * Sentinel stored alongside a cached null value so that null is
+   * distinguishable from a missing key (the original code returned the
+   * default for null, so remember() recomputed null results on every
+   * call).
+   */
+  private const NULL_MARKER = 'is_null';
 
   /**
    * Initialize cache directory.
@@ -34,10 +42,14 @@ class Cache
     self::init();
     $ttl = $ttl ?? self::$defaultTtl;
     $expiresAt = time() + $ttl;
+
     $data = [
       'expires_at' => $expiresAt,
       'value' => $value,
+      // Sentinel so a stored null is a cache hit, not a miss.
+      'is_null' => ($value === null),
     ];
+
     $file = self::getCacheFile($key);
     @file_put_contents($file, serialize($data), LOCK_EX);
   }
@@ -54,16 +66,23 @@ class Cache
       return $default;
     }
 
-    $data = unserialize(file_get_contents($file), ['allowed_classes' => false]);
+    // @ suppresses the warning emitted by corrupted/garbage cache files,
+    // which are then treated as invalid and removed.
+    $data = @unserialize((string) @file_get_contents($file), ['allowed_classes' => false]);
 
     if (!is_array($data) || !isset($data['expires_at'])) {
-      unlink($file);
+      @unlink($file);
       return $default;
+    }
+
+    // Sentinel: the application stored an explicit null value.
+    if (isset($data['is_null']) && $data['is_null'] === true) {
+      return null;
     }
 
     // Check if expired
     if (time() > $data['expires_at']) {
-      unlink($file);
+      @unlink($file);
       return $default;
     }
 
@@ -82,8 +101,19 @@ class Cache
       return false;
     }
 
-    $data = unserialize(file_get_contents($file), ['allowed_classes' => false]);
-    return is_array($data) && isset($data['expires_at']) && time() <= $data['expires_at'];
+    // @ suppresses the warning emitted by corrupted/garbage cache files.
+    $data = @unserialize((string) @file_get_contents($file), ['allowed_classes' => false]);
+
+    if (!is_array($data) || !isset($data['expires_at'])) {
+      return false;
+    }
+
+    // A stored null is still a cached item.
+    if (isset($data['is_null']) && $data['is_null'] === true) {
+      return true;
+    }
+
+    return time() <= $data['expires_at'];
   }
 
   /**
@@ -116,14 +146,20 @@ class Cache
   }
 
   /**
-   * Remember an item in the cache, or execute the callback and store the result.
+   * Remember an item in the cache, or execute the callback and store the
+   * result.
+   *
+   * Previously a cached null was treated as a miss (get() returns the
+   * default, which is null), so remember() recomputed and re-stored null
+   * on every call.  has() now distinguishes "exists and valid" from
+   * "missing", so null results are cached once.
    */
   public static function remember(string $key, callable $callback, ?int $ttl = null): mixed
   {
-    $value = self::get($key);
-    if ($value !== null) {
-      return $value;
+    if (self::has($key)) {
+      return self::get($key);
     }
+
     $value = $callback();
     self::put($key, $value, $ttl);
     return $value;
@@ -136,4 +172,5 @@ class Cache
   {
     return self::$cacheDir . '/' . md5($key) . '.cache';
   }
+
 }

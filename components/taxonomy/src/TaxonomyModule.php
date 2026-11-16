@@ -30,7 +30,7 @@ class TaxonomyModule
     /**
      * Generate vocabulary ID from name.
      */
-    protected static function generateVid(string $name): string
+    public static function generateVid(string $name): string
     {
         $vid = strtolower($name);
         $vid = preg_replace('/[^a-z0-9]+/', '_', $vid);
