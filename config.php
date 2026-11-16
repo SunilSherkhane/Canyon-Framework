@@ -91,7 +91,7 @@ define('CANYON_LOCALE', 'en');
  * Or use this quick generator:
  * echo md5(uniqid(mt_rand(), true));
  */
-define('CANYON_APP_KEY', 'CHANGE_ME_TO_A_RANDOM_STRING');
+define('CANYON_APP_KEY', '12b142839d1610dc44164729d2494c371412fc8544326e864066b5b20acad9f8');
 
 /**
  * Allowed hostnames (comma-separated).
@@ -113,7 +113,9 @@ define('CANYON_ALLOWED_HOSTS', 'localhost,127.0.0.1');
  * production: Optimized, no error display, faster
  * development: Shows errors, debug toolbar, slower
  */
-define('CANYON_ENV', env('APP_ENV', 'production'));
+// Read the environment without depending on the env() helper being loaded
+// yet: config.php is required before the framework bootstrap registers it.
+define('CANYON_ENV', $_ENV['APP_ENV'] ?? $_SERVER['APP_ENV'] ?? (getenv('APP_ENV') ?: 'production'));
 
 /**
  * Enable error display (only in development).

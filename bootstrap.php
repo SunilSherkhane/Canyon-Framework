@@ -150,6 +150,7 @@ foreach ([
  'APP_ENV'  => 'CANYON_ENV',
  'APP_URL'  => 'CANYON_SITE_URL',
  'APP_DEBUG'  => 'CANYON_DEBUG',
+ 'APP_KEY'  => 'CANYON_APP_KEY',
 ] as $envKey => $constKey) {
  if (defined($constKey) && !array_key_exists($envKey, $_ENV)) {
   $_ENV[$envKey] = constant($constKey);
@@ -333,6 +334,18 @@ if (!headers_sent()) {
 \Canyon\Core\Component::boot(CANYON_COMPONENTS_PATH, $canyonDisabledComponents);
 
 \Canyon\Core\Application::init();
+
+// ============================================================================
+// Web application firewall
+// ============================================================================
+// Inspect the raw request (method, IP, rate budget, payload, SQLi/XSS
+// signatures) before any route is dispatched. Configuration comes from the
+// WAF_* environment variables; set WAF_ENABLED=false to switch it off.
+
+if (class_exists(\Canyon\Core\Waf::class)) {
+ \Canyon\Core\Waf::configureFromEnvironment();
+ \Canyon\Core\Waf::guard();
+}
 
 // Application views are registered first so an app can override a framework
 // view of the same name (View::findView returns the first match).

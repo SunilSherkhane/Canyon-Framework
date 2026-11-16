@@ -21,6 +21,9 @@ class Router
   /** @var array<int, string> */
   protected static array $groupMiddleware = [];
 
+  /** @var string URI prefix accumulated by nested route groups */
+  protected static string $groupPrefix = '';
+
   /** @var int Current depth in route group nesting */
   protected static int $groupDepth = 0;
 
@@ -84,7 +87,7 @@ class Router
       throw new \InvalidArgumentException("Invalid HTTP method: {$method}");
     }
 
-    $uri = self::validateUri($uri);
+    $uri = self::validateUri(self::$groupPrefix . $uri);
 
     self::assertValidHandler($handler);
 
@@ -101,24 +104,65 @@ class Router
   }
 
   /**
-   * Group routes under a shared set of middleware.
-   * Middleware is merged into each route's middleware stack.
+   * Group routes under a shared prefix and/or set of middleware.
+   *
+   * Accepted forms:
+   *   - Router::group(['auth', 'throttle:60,1'], fn () => ...)
+   *   - Router::group('auth', fn () => ...)
+   *   - Router::group(['prefix' => 'admin', 'middleware' => ['auth']], fn () => ...)
+   *
+   * Middleware is merged into each route's middleware stack; the prefix is
+   * prepended to every route registered inside the group (nested groups
+   * concatenate).
    */
   public static function group(array|string $middleware, callable $callback): void
   {
-    // Store current group middleware and depth
+    // Store current group state
     $previousMiddleware = self::$groupMiddleware;
+    $previousPrefix = self::$groupPrefix;
     $previousDepth = self::$groupDepth;
 
+    if (is_string($middleware)) {
+      $middleware = [$middleware];
+    }
+
+    $prefix = '';
+    if (!array_is_list($middleware)) {
+      // Options array: ['prefix' => 'admin', 'middleware' => [...]]
+      $prefix = isset($middleware['prefix'])
+        ? '/' . trim((string) $middleware['prefix'], '/')
+        : '';
+      $middleware = $middleware['middleware'] ?? [];
+      if (is_string($middleware)) {
+        $middleware = [$middleware];
+      }
+    }
+
     // Merge new middleware
-    self::$groupMiddleware = array_merge(self::$groupMiddleware, (array) $middleware);
+    self::$groupMiddleware = array_merge($previousMiddleware, array_values($middleware));
+    self::$groupPrefix = self::joinPrefix($previousPrefix, $prefix);
     self::$groupDepth++;
 
     $callback();
 
     // Restore previous state
     self::$groupMiddleware = $previousMiddleware;
+    self::$groupPrefix = $previousPrefix;
     self::$groupDepth = $previousDepth;
+  }
+
+  /**
+   * Concatenate two group prefixes, avoiding duplicate slashes.
+   */
+  protected static function joinPrefix(string $base, string $suffix): string
+  {
+    if ($suffix === '') {
+      return $base;
+    }
+    if ($base === '') {
+      return $suffix;
+    }
+    return rtrim($base, '/') . $suffix;
   }
 
   // -----------------------------------------------------------------------
@@ -342,7 +386,7 @@ class Router
       throw new \RuntimeException('Invalid route handler');
 
     } catch (\Throwable $exception) {
-      file_put_contents('/tmp/router_error.log', 'ROUTER HANDLER ERROR: ' . $exception->getMessage() . ' in ' . $exception->getFile() . ':' . $exception->getLine() . chr(10), FILE_APPEND);
+      @file_put_contents(CANYON_STORAGE_PATH . '/logs/router_error.log', 'ROUTER HANDLER ERROR: ' . $exception->getMessage() . chr(10), FILE_APPEND);
 
       self::sendErrorResponse(500, 'Internal Server Error');
       return null;
@@ -365,19 +409,22 @@ class Router
       return ['class' => $spec, 'config' => ''];
     }
 
-    // Alias with config: "throttle:60,1"
+    // Alias with optional config: "throttle:60,1" or a bare alias "auth"
+    $alias = $spec;
+    $config = '';
     if (str_contains($spec, ':')) {
       [$alias, $config] = explode(':', $spec, 2);
       $alias = trim($alias);
       $config = trim($config);
+    }
 
-      $map = [
-        'throttle'   => ThrottleMiddleware::class,
-      ];
+    $map = [
+      'throttle'   => ThrottleMiddleware::class,
+      'auth'       => AuthMiddleware::class,
+    ];
 
-      if (isset($map[$alias])) {
-        return ['class' => $map[$alias], 'config' => $config];
-      }
+    if (isset($map[$alias])) {
+      return ['class' => $map[$alias], 'config' => $config];
     }
 
     // Try as a plain class name

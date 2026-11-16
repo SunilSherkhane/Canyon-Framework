@@ -11,6 +11,24 @@ if (file_exists(__DIR__ . '/.installed')) {
  die('Canyon Framework is already installed. Delete the .installed file to reinstall.');
 }
 
+// Never overwrite an already-configured application. config.php is written
+// unconditionally further down, so without this guard a re-run would wipe the
+// existing configuration (including the APP_KEY that signs sessions/URLs).
+$configFile = dirname(__DIR__) . '/config.php';
+if (is_file($configFile)) {
+ $configSrc = file_get_contents($configFile);
+ if ($configSrc !== false
+     && preg_match("/define\\(\\s*'CANYON_APP_KEY'\\s*,\\s*'([^']*)'/", $configSrc, $m)) {
+  $existingKey = $m[1];
+  if ($existingKey !== ''
+      && !str_contains($existingKey, 'CHANGE_ME')
+      && !str_contains($existingKey, 'RANDOM_STRING')) {
+   die('Canyon Framework is already configured: config.php contains an APP_KEY. '
+       . 'Delete config.php if you really want to reinstall from scratch.');
+  }
+ }
+}
+
 // Check PHP version
 if (version_compare(PHP_VERSION, '8.1.0', '<')) {
  die('Canyon Framework requires PHP 8.1 or higher. Your version: ' . htmlspecialchars(PHP_VERSION));

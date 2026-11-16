@@ -18,7 +18,7 @@
             <span class="brand-accent">Minerva</span>One
         </div>
         <ul class="sidebar-menu">
-            <li><a href="/admin" class="<?= (($_SERVER['REQUEST_URI'] ?? '') === '/admin' || ($_SERVER['REQUEST_URI'] ?? '') === '/admin/') ? 'active' : '' ?>">
+            <li><a href="/admin/dashboard" class="<?= str_contains($_SERVER['REQUEST_URI'] ?? '', '/admin/dashboard') ? 'active' : '' ?>">
                 <i class="fa fa-tachometer-alt icon"></i> <span class="label-text">Dashboard</span>
             </a></li>
             <li><a href="/admin/content" class="<?= str_contains($_SERVER['REQUEST_URI'] ?? '', '/admin/content') ? 'active' : '' ?>">
@@ -66,7 +66,7 @@
         <main class="main-content">
             <!-- Breadcrumbs -->
             <ul class="breadcrumb">
-                <li><a href="/admin">Home</a></li>
+                <li><a href="/admin/dashboard">Home</a></li>
                 <?= $this->yield('breadcrumb') ?>
             </ul>
 

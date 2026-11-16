@@ -63,13 +63,6 @@ class FileStorage
       return null;
     }
 
-    // Validate MIME type
-    $mimeType = mime_content_type($file['tmp_name']);
-    if (!empty(self::$allowedTypes) && !in_array($mimeType, self::$allowedTypes)) {
-      self::$errors[] = 'File type not allowed: ' . $mimeType;
-      return null;
-    }
-
     // Generate safe filename with strict extension whitelist
     $extension = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
     $allowedExtensions = ['jpg', 'jpeg', 'png', 'gif', 'pdf', 'doc', 'docx', 'zip'];
@@ -77,6 +70,38 @@ class FileStorage
       self::$errors[] = 'File type not allowed';
       return null;
     }
+
+    // Validate the real MIME type against the claimed extension: renaming a
+    // PHP script to .pdf must not get it stored (and later served) as an upload.
+    $mimeType = mime_content_type($file['tmp_name']);
+    $mimeByExtension = [
+      'jpg'  => ['image/jpeg'],
+      'jpeg' => ['image/jpeg'],
+      'png'  => ['image/png'],
+      'gif'  => ['image/gif'],
+      'pdf'  => ['application/pdf'],
+      'doc'  => ['application/msword', 'application/vnd.ms-word'],
+      'docx' => ['application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+      'zip'  => ['application/zip', 'application/x-zip-compressed'],
+    ];
+    if (!in_array($mimeType, $mimeByExtension[$extension] ?? [], true)) {
+      self::$errors[] = 'File type not allowed: ' . $mimeType;
+      return null;
+    }
+    if (!empty(self::$allowedTypes) && !in_array($mimeType, self::$allowedTypes)) {
+      self::$errors[] = 'File type not allowed: ' . $mimeType;
+      return null;
+    }
+
+    // Owner id and directory become path segments — keep only plain filename
+    // characters so they cannot traverse out of the storage directory.
+    $ownerId = preg_replace('/[^a-zA-Z0-9_-]/', '', $ownerId);
+    $directory = preg_replace('/[^a-zA-Z0-9_-]/', '', $directory);
+    if ($ownerId === '') {
+      self::$errors[] = 'Invalid owner';
+      return null;
+    }
+
     $filename = uniqid() . '_' . md5($file['name']) . '.' . $extension;
 
     // Create owner directory

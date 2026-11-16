@@ -198,6 +198,9 @@ class Settings
    */
   protected function unserialize(string $value): mixed
   {
-    return unserialize($value);
+    // allowed_classes => false: settings values may be writable by an
+    // attacker (SQL injection, compromised admin account), and a crafted
+    // serialized payload would otherwise give object injection / RCE.
+    return unserialize($value, ['allowed_classes' => false]);
   }
 }

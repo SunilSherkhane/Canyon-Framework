@@ -4,7 +4,7 @@ namespace Canyon\Controllers\Admin;
 
 use Canyon\Core\Controller;
 use Canyon\Core\Request;
-use Canyon\Core\Response;
+use Canyon\Core\Security;
 use Canyon\Core\Content\ContentModule;
 use Canyon\Core\Field\FieldModule;
 use Canyon\Core\Taxonomy\TaxonomyModule;
@@ -20,17 +20,34 @@ class AdminController extends Controller
 {
     /**
      * AdminController constructor — gate all routes behind admin auth.
+     *
+     * The gate terminates the request (flash + redirect); a discarded
+     * redirect object would let the action run for guests.
      */
     public function __construct()
     {
         $user = auth();
         if ((int) $user->id === 0) {
-            Response::redirect('/login')->with('error', 'Please log in to access the admin area.');
+            $this->flash('error', 'Please log in to access the admin area.');
+            $this->redirect('/login');
         }
         if (!in_array('admin', $user->roles ?? [], true)) {
-            Response::redirect('/')->with('error', 'You do not have permission to access the admin area.');
+            $this->flash('error', 'You do not have permission to access the admin area.');
+            $this->redirect('/');
+        }
+
+        // CSRF: every state-changing request must carry a valid token. The
+        // admin views embed Security::csrfField(); reject anything without it.
+        $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+        if (!in_array(strtoupper($method), ['GET', 'HEAD', 'OPTIONS'], true)) {
+            $token = $_POST[$this->csrfTokenName()] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? null;
+            if (!$this->verifyCsrf($token)) {
+                Security::logEvent('csrf_failure', ['route' => 'admin', 'method' => $method], 'warning');
+                $this->unauthorized('Invalid CSRF token');
+            }
         }
     }
+
     /**
      * Dashboard page.
      */
@@ -102,12 +119,16 @@ class AdminController extends Controller
      */
     public function contentStore(Request $request): never
     {
-        $data = $request->validate([
-            'title' => 'required|string|max:255',
-            'body' => 'required|string',
-            'type' => 'required|string',
-            'status' => 'integer',
+        $result = $request->validate([
+            'title' => 'required|string|max_length:255',
+            'body'  => 'required|string',
+            'type'  => 'required|string|max_length:64',
         ]);
+        if (!$result['valid']) {
+            $this->error('Validation failed: ' . implode('; ', $result['errors']), 422);
+        }
+        $data = $result['data'];
+        $data['status'] = (int) ($request->input('status', 1));
 
         $slug = ContentModule::slugify($data['title']);
         $data['slug'] = $slug;
@@ -118,10 +139,11 @@ class AdminController extends Controller
         SearchModule::index('content', $id, [
             'title' => $data['title'],
             'body' => $data['body'],
-            'status' => $data['status'] ?? 1,
+            'status' => $data['status'],
         ]);
 
-        Response::redirect('/admin/content')->with('success', 'Content created successfully.');
+        $this->flash('success', 'Content created successfully.');
+        $this->redirect('/admin/content');
     }
 
     /**
@@ -147,11 +169,15 @@ class AdminController extends Controller
      */
     public function contentUpdate(Request $request, int $id): never
     {
-        $data = $request->validate([
-            'title' => 'required|string|max:255',
-            'body' => 'required|string',
-            'status' => 'integer',
+        $result = $request->validate([
+            'title' => 'required|string|max_length:255',
+            'body'  => 'required|string',
         ]);
+        if (!$result['valid']) {
+            $this->error('Validation failed: ' . implode('; ', $result['errors']), 422);
+        }
+        $data = $result['data'];
+        $data['status'] = (int) ($request->input('status', 1));
 
         ContentModule::update($id, $data);
 
@@ -159,10 +185,11 @@ class AdminController extends Controller
         SearchModule::index('content', $id, [
             'title' => $data['title'],
             'body' => $data['body'],
-            'status' => $data['status'] ?? 1,
+            'status' => $data['status'],
         ]);
 
-        Response::redirect('/admin/content')->with('success', 'Content updated successfully.');
+        $this->flash('success', 'Content updated successfully.');
+        $this->redirect('/admin/content');
     }
 
     /**
@@ -173,7 +200,8 @@ class AdminController extends Controller
         ContentModule::delete($id);
         SearchModule::remove('content', $id);
 
-        Response::redirect('/admin/content')->with('success', 'Content deleted successfully.');
+        $this->flash('success', 'Content deleted successfully.');
+        $this->redirect('/admin/content');
     }
 
     /**
@@ -195,15 +223,19 @@ class AdminController extends Controller
      */
     public function fieldStore(Request $request): never
     {
-        $data = $request->validate([
-            'name' => 'required|string|max:64',
-            'type' => 'required|string|max:64',
-            'label' => 'required|string|max:255',
+        $result = $request->validate([
+            'name'  => 'required|string|max_length:64',
+            'type'  => 'required|string|max_length:64',
+            'label' => 'required|string|max_length:255',
         ]);
+        if (!$result['valid']) {
+            $this->error('Validation failed: ' . implode('; ', $result['errors']), 422);
+        }
 
-        FieldModule::createField($data['name'], $data['type'], $data);
+        FieldModule::createField($result['data']['name'], $result['data']['type'], $result['data']);
 
-        Response::redirect('/admin/fields')->with('success', 'Field created successfully.');
+        $this->flash('success', 'Field created successfully.');
+        $this->redirect('/admin/fields');
     }
 
     /**
@@ -223,13 +255,17 @@ class AdminController extends Controller
      */
     public function vocabularyStore(Request $request): never
     {
-        $data = $request->validate([
-            'name' => 'required|string|max:255',
+        $result = $request->validate([
+            'name' => 'required|string|max_length:255',
         ]);
+        if (!$result['valid']) {
+            $this->error('Validation failed: ' . implode('; ', $result['errors']), 422);
+        }
 
-        TaxonomyModule::createVocabulary($data);
+        TaxonomyModule::createVocabulary($result['data']);
 
-        Response::redirect('/admin/taxonomy')->with('success', 'Vocabulary created successfully.');
+        $this->flash('success', 'Vocabulary created successfully.');
+        $this->redirect('/admin/taxonomy');
     }
 
     /**
@@ -237,14 +273,18 @@ class AdminController extends Controller
      */
     public function termStore(Request $request): never
     {
-        $data = $request->validate([
-            'vid' => 'required|string|max:64',
-            'name' => 'required|string|max:255',
+        $result = $request->validate([
+            'vid'  => 'required|string|max_length:64',
+            'name' => 'required|string|max_length:255',
         ]);
+        if (!$result['valid']) {
+            $this->error('Validation failed: ' . implode('; ', $result['errors']), 422);
+        }
 
-        TaxonomyModule::createTerm($data['vid'], $data);
+        TaxonomyModule::createTerm($result['data']['vid'], $result['data']);
 
-        Response::redirect('/admin/taxonomy')->with('success', 'Term created successfully.');
+        $this->flash('success', 'Term created successfully.');
+        $this->redirect('/admin/taxonomy');
     }
 
     /**
@@ -283,6 +323,7 @@ class AdminController extends Controller
     {
         $count = SearchModule::rebuildIndex();
 
-        Response::redirect('/admin/search/rebuild')->with('success', "Search index rebuilt. {$count} items indexed.");
+        $this->flash('success', "Search index rebuilt. {$count} items indexed.");
+        $this->redirect('/admin/search/rebuild');
     }
 }

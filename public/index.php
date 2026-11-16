@@ -16,6 +16,13 @@
 // Configuration (defines CANYON_BASE_PATH and, optionally, CANYON_SHARED_PATH)
 // ---------------------------------------------------------------------------
 
+// config.php reads APP_ENV, so the env() helper must exist before it is
+// loaded. The bootstrap loads it again later with require_once.
+$envHelper = dirname(__DIR__) . '/app/Helpers/env.php';
+if (is_file($envHelper)) {
+    require_once $envHelper;
+}
+
 $configPath = dirname(__DIR__) . '/config.php';
 if (file_exists($configPath)) {
  require_once $configPath;
@@ -52,8 +59,10 @@ require $canyonFrameworkPath . '/bootstrap.php';
 // Load routes and dispatch (lazy load everything else)
 // ---------------------------------------------------------------------------
 
-if (file_exists(CANYON_ROUTES_PATH . '/web.php')) {
- require CANYON_ROUTES_PATH . '/web.php';
+// Load every route file in the routes directory (alphabetical order). The
+// 404 catch-all lives in web.php, which sorts after admin.php.
+foreach (glob(CANYON_ROUTES_PATH . '/*.php') ?: [] as $routeFile) {
+ require $routeFile;
 }
 
 $response = \Canyon\Core\Router::dispatch();

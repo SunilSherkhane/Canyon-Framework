@@ -3,9 +3,14 @@
 use Canyon\Core\Router;
 use Canyon\Controllers\Admin\AdminController;
 
+// `/admin` without a trailing slash — the group below only produces
+// `/admin/...` URIs, so this alias keeps the bare URL working.
+Router::get('/admin', [AdminController::class, 'dashboard'], 'admin.alias', ['auth']);
+
 Router::group(['prefix' => 'admin', 'middleware' => ['auth']], function () {
 
-    // Dashboard
+    // Dashboard (also the admin landing page)
+    Router::get('/', [AdminController::class, 'dashboard'], 'admin');
     Router::get('/dashboard', [AdminController::class, 'dashboard'], 'admin.dashboard');
     // Content management
     Router::get('/content', [AdminController::class, 'contentList'], 'admin.content.list');

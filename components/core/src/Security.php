@@ -110,9 +110,9 @@ class Security
   /**
    * Verify a CSRF token using timing-safe comparison.
    */
-  public static function verifyCsrfToken(string $token): bool
+  public static function verifyCsrfToken(?string $token): bool
   {
-    if ($token === '') {
+    if ($token === null || $token === '') {
       return false;
     }
 
