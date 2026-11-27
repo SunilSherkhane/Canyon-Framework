@@ -26,6 +26,13 @@ Before installing Canyon Framework, ensure your system meets these requirements:
 | **Composer** | 2.5+ | Latest |
 | **Web Server** | Apache 2.4 / Nginx 1.18+ | Latest stable |
 | **Database** | MySQL 5.7+, MariaDB 10.3+, SQLite 3 | MySQL 8.0+ |
+
+> **Production security policy (Canyon):** the framework minimum is PHP 8.1, but
+> the application bootstrap enforces a **PHP ≥ 8.4.28** guard in production
+> (`bootstrap.php` version-comparison, `docs/security-review.md` §Latest PHP CVE
+> recheck). Versions below 8.4.28 no longer receive CVE fixes from PHP, so any
+> deployment that handles untrusted input must run **PHP 8.4.28+**
+> (latest stable security releases: 8.4.28 / 8.5.13, published 2026-11-19).
 | **PHP Extensions** | `pdo`, `mbstring`, `json`, `openssl`, `curl` | `gd`, `imagick`, `opcache` |
 
 ### Required PHP Extensions

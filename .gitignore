@@ -4,6 +4,10 @@
 # Storage directory
 /storage/
 
+# Generated test artifacts (do not commit)
+.phpunit.cache/
+
+
 # Environment files
 .env
 
