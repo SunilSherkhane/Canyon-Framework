@@ -128,6 +128,28 @@ spl_autoload_register(function ($class) use ($canyonComponentPsr4) {
 require_once CANYON_FRAMEWORK_PATH . '/app/Helpers/env.php';
 require_once CANYON_FRAMEWORK_PATH . '/app/Helpers/functions.php';
 
+// Runtime security posture: interpreter/SAPI/extension CVEs cannot be patched
+// in application code. This guard warns (and logs in production) when the
+// installed PHP is below the secure baseline (8.4.28) recorded in
+// docs/security-review.md. It is non-fatal: execution continues, only a
+// warning/log is emitted.
+if (version_compare(PHP_VERSION, '8.4.28', '<')) {
+    $msg = sprintf(
+        'Canyon is running on PHP %s; upgrade to PHP >= 8.4.28 to address '
+        . 'interpreter/SAPI/extension CVEs documented in docs/security-review.md '
+        . '(e.g. CVE-2026-129289, CVE-2026-129496, CVE-2026-126714). '
+        . 'Remediation: upgrade the PHP runtime package and restart Apache/PHP-FPM '
+        . 'on the host.',
+        PHP_VERSION
+    );
+
+    if (defined('CANYON_DEBUG') && CANYON_DEBUG) {
+        trigger_error($msg, E_USER_WARNING);
+    } else {
+        error_log($msg);
+    }
+}
+
 // Plain PHP files that enabled components ask to be required up front.
 foreach ($canyonComponentFiles as $canyonComponentFile) {
  require_once $canyonComponentFile;
