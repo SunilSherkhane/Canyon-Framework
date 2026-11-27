@@ -200,3 +200,26 @@ static `select`/`update`/`delete`/`insert` all return correct counts, and instan
   `CANYON_DB_USER` / `CANYON_DB_PASS`.
 - No Apache vhost exists for this checkout yet; verified on a temporary
   `php -S` server.
+
+## Latest PHP CVE recheck (2026-11-27)
+
+- **Date checked:** 2026-11-27.
+- **Installed PHP:** `8.4.27` (Debian build, NTS, 21 Oct 2026) — `php:8.4.27`
+  image; PDO/MySQL, OpenSSL, ctype, json, mbstring, curl loaded.
+- **Sources consulted:** PHP release archive (`php.net/archive/2026.php`),
+  PHP 8 changelog (`ChangeLog-8.php#8.4.28`), NVD, Debian security tracker
+  (`php8.4`, DSA-6641-1).
+- **New patched release:** PHP `8.4.28` (19 Nov 2026) fixes 17 CVEs
+  (e.g. CVE-2026-129289 PHP-FPM request smuggling; CVE-2026-129496 timezone
+  cache use-after-free; CVE-2026-126714 session-overwrite RCE; CVE-2026-48841
+  uriparser). Fixed in `8.4.28`, still present in installed `8.4.27`.
+- **Applicable CVE check:** none of the Nov-19 8.4 CVEs touch Canyon
+  application-level code — they are PHP runtime / FPM SAQ / OpenSSL / SOAP /
+  PHAR / URI-parse / http-stream-wrapper engine vulnerabilities. Canyon's
+  prior fix wave already hardened app-layer issues (header injection,
+  upload validation, path traversal, header output, CSRF, XSS).
+- **Conclusion:** no Canyon source change is warranted. The 8.4.28 runtime
+  CVEs are fixed by upgrading the PHP package to 8.4.28 (DSA-6641-1) plus a
+  redeploy. This requires `root`/`sudo` and a server restart — not app code —
+  and is outside this checkout's control.
+- **Action taken:** documentation-only. No framework file modified.
